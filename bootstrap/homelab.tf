@@ -24,6 +24,11 @@
 #    realm of Keycloak (the homelab repository's keycloak/ directory): that
 #    configuration's state file only.
 #
+# 5. A copy, outside the house, of the backups of the password manager's
+#    database (Vaultwarden, the homelab repository's k8s/apps/vaultwarden),
+#    and a role for the nightly job that makes it, which may write there
+#    but cannot remove what a versioned object used to be.
+#
 # This is bootstrap, not infra: it creates a hosted zone (denied to CI) and an
 # identity provider plus a role that trusts it.
 # ---------------------------------------------------------------------------
@@ -41,6 +46,11 @@ locals {
   # var.github_owner_id): a renamed or re-created repository does not match.
   homelab_github_repo_id      = 1467036181
   homelab_github_settings_sub = "repo:${var.github_owner}@${var.github_owner_id}/homelab@${local.homelab_github_repo_id}:ref:refs/heads/main"
+
+  # The only identity that may assume the backup role: the service account
+  # of the job that copies the backups here (k8s/apps/vaultwarden/offsite.yaml
+  # in the homelab repository).
+  homelab_vaultwarden_offsite_sub = "system:serviceaccount:vaultwarden:vaultwarden-offsite"
 
   homelab_github_state_key   = "homelab/github.tfstate"
   homelab_keycloak_state_key = "homelab/keycloak.tfstate"
@@ -456,6 +466,198 @@ resource "aws_iam_role_policy" "homelab_keycloak" {
   policy = data.aws_iam_policy_document.homelab_keycloak.json
 }
 
+# --- The password manager's backups ----------------------------------------
+
+# The cluster's own backups of the database are in its object store, in
+# the house: Barman Cloud (CloudNativePG's plugin) writes a nightly base
+# backup and the write-ahead log there, and removes what is older than 30
+# days. Every night a job makes this bucket the same as that one. The vault
+# in them is encrypted by the Bitwarden apps; the server never had the key.
+# Versioned: what the job removes or overwrites stays as a noncurrent
+# version for 30 more days, and the role cannot delete versions, so a
+# cluster that is taken over (or a bucket at home that is emptied) cannot
+# take the history with it.
+resource "aws_s3_bucket" "homelab_vaultwarden" {
+  bucket = "${var.project}-homelab-vaultwarden-${data.aws_caller_identity.current.account_id}"
+}
+
+resource "aws_s3_bucket_public_access_block" "homelab_vaultwarden" {
+  bucket = aws_s3_bucket.homelab_vaultwarden.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_ownership_controls" "homelab_vaultwarden" {
+  bucket = aws_s3_bucket.homelab_vaultwarden.id
+
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "homelab_vaultwarden" {
+  bucket = aws_s3_bucket.homelab_vaultwarden.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_versioning" "homelab_vaultwarden" {
+  bucket = aws_s3_bucket.homelab_vaultwarden.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "homelab_vaultwarden" {
+  bucket = aws_s3_bucket.homelab_vaultwarden.id
+
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
+
+  rule {
+    id     = "abort-incomplete-multipart-uploads"
+    status = "Enabled"
+
+    filter {}
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.homelab_vaultwarden]
+}
+
+data "aws_iam_policy_document" "homelab_vaultwarden_bucket" {
+  statement {
+    sid    = "DenyInsecureTransport"
+    effect = "Deny"
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.homelab_vaultwarden.arn, "${aws_s3_bucket.homelab_vaultwarden.arn}/*"]
+
+    condition {
+      test     = "Bool"
+      variable = "aws:SecureTransport"
+      values   = ["false"]
+    }
+  }
+
+  statement {
+    sid    = "DenyPrincipalsOutsideThisAccount"
+    effect = "Deny"
+
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.homelab_vaultwarden.arn, "${aws_s3_bucket.homelab_vaultwarden.arn}/*"]
+
+    condition {
+      test     = "StringNotEquals"
+      variable = "aws:PrincipalAccount"
+      values   = [local.account_id]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "homelab_vaultwarden" {
+  bucket = aws_s3_bucket.homelab_vaultwarden.id
+  policy = data.aws_iam_policy_document.homelab_vaultwarden_bucket.json
+
+  depends_on = [aws_s3_bucket_public_access_block.homelab_vaultwarden]
+}
+
+data "aws_iam_policy_document" "homelab_vaultwarden_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.homelab.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.homelab_issuer_host}:sub"
+      values   = [local.homelab_vaultwarden_offsite_sub]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "${local.homelab_issuer_host}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+  }
+}
+
+# What "aws s3 sync --delete" needs: list, write, remove, and multipart
+# uploads. Not reading (a restore is a person's), not
+# s3:DeleteObjectVersion, and nothing on the bucket's own settings.
+data "aws_iam_policy_document" "homelab_vaultwarden" {
+  statement {
+    sid = "Bucket"
+    actions = [
+      "s3:ListBucket",
+      "s3:GetBucketLocation",
+      "s3:ListBucketMultipartUploads",
+    ]
+    resources = [aws_s3_bucket.homelab_vaultwarden.arn]
+  }
+
+  statement {
+    sid = "Objects"
+    actions = [
+      "s3:PutObject",
+      "s3:DeleteObject",
+      "s3:AbortMultipartUpload",
+      "s3:ListMultipartUploadParts",
+    ]
+    resources = ["${aws_s3_bucket.homelab_vaultwarden.arn}/*"]
+  }
+}
+
+resource "aws_iam_role" "homelab_vaultwarden" {
+  name                 = "homelab-vaultwarden-offsite"
+  path                 = "/homelab/"
+  description          = "The home cluster's job that copies Vaultwarden's database backups to one bucket."
+  assume_role_policy   = data.aws_iam_policy_document.homelab_vaultwarden_trust.json
+  max_session_duration = 3600
+}
+
+resource "aws_iam_role_policy" "homelab_vaultwarden" {
+  name   = "backups"
+  role   = aws_iam_role.homelab_vaultwarden.id
+  policy = data.aws_iam_policy_document.homelab_vaultwarden.json
+}
+
 output "homelab_zone_id" {
   description = "Route53 zone ID of home.marcusdunn.ca (cert-manager's hostedZoneID)."
   value       = aws_route53_zone.homelab.zone_id
@@ -494,4 +696,14 @@ output "homelab_github_settings_role_arn" {
 output "homelab_keycloak_role_arn" {
   description = "The role in .github/workflows/keycloak.yaml of the homelab repository."
   value       = aws_iam_role.homelab_keycloak.arn
+}
+
+output "homelab_vaultwarden_bucket" {
+  description = "Bucket of the copy of Vaultwarden's database backups (k8s/apps/vaultwarden/offsite.yaml in the homelab repository)."
+  value       = aws_s3_bucket.homelab_vaultwarden.id
+}
+
+output "homelab_vaultwarden_role_arn" {
+  description = "Role that the homelab's job vaultwarden-offsite assumes with its service-account token."
+  value       = aws_iam_role.homelab_vaultwarden.arn
 }
