@@ -8,7 +8,10 @@
 #
 # The first part of this file holds the Migadu records that do not change where
 # mail goes: the ownership check, the DKIM/ARC keys and the client
-# autoconfiguration. The MX, SPF and DMARC records at the end make the switch.
+# autoconfiguration. The MX and SPF records at the end make the switch.
+#
+# DMARC is not here: the zone already has a _dmarc record at p=quarantine,
+# made by hand, and a second one would make both invalid.
 #
 # The values are from the domain's DNS Setup Instructions in the Migadu admin
 # panel. Migadu rotates among the three DKIM keys itself, so all three stay.
@@ -121,18 +124,6 @@ resource "cloudflare_dns_record" "migadu_spf" {
   name    = local.mail_domain
   type    = "TXT"
   content = "\"v=spf1 include:spf.migadu.com -all\""
-  ttl     = local.cloudflare_auto_ttl
-  proxied = false
-  comment = local.mail_comment
-}
-
-# Migadu's suggested starting policy. Move to p=reject once mail from Migadu
-# has passed cleanly for a few weeks.
-resource "cloudflare_dns_record" "migadu_dmarc" {
-  zone_id = var.cloudflare_zone_id
-  name    = "_dmarc.${local.mail_domain}"
-  type    = "TXT"
-  content = "\"v=DMARC1; p=quarantine;\""
   ttl     = local.cloudflare_auto_ttl
   proxied = false
   comment = local.mail_comment
