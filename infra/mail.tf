@@ -6,10 +6,9 @@
 # (cf2024-1._domainkey), and it deletes them when it is disabled, even if they
 # were edited. So those stay out of OpenTofu.
 #
-# This file holds only the Migadu records that do not change where mail goes:
-# the ownership check, the DKIM/ARC keys and the client autoconfiguration. They
-# can sit beside Email Routing without effect. The MX, SPF and DMARC records
-# come in a later change, at the switch.
+# The first part of this file holds the Migadu records that do not change where
+# mail goes: the ownership check, the DKIM/ARC keys and the client
+# autoconfiguration. The MX, SPF and DMARC records at the end make the switch.
 #
 # The values are from the domain's DNS Setup Instructions in the Migadu admin
 # panel. Migadu rotates among the three DKIM keys itself, so all three stay.
@@ -82,4 +81,59 @@ resource "cloudflare_dns_record" "migadu_srv" {
     port     = each.value.port
     target   = each.value.target
   }
+}
+
+# ---------------------------------------------------------------------------
+# The switch: these records send marcusdunn.ca's mail to Migadu.
+#
+# Apply them only with Cloudflare Email Routing's records unlocked, in this
+# order, so no mail is lost:
+#   1. Cloudflare dashboard, Email Routing, Settings: unlock the MX records.
+#   2. Merge this change. The Migadu MX records now sit beside Cloudflare's.
+#   3. Delete the route1, route2 and route3.mx.cloudflare.net MX records.
+#   4. Wait 15 minutes with Email Routing still on, for senders that cached
+#      the old MX.
+#   5. Disable Email Routing. That removes its SPF record and its DKIM key,
+#      which leaves the SPF record below as the only one.
+#   6. In the Migadu admin panel, run the DNS checks and activate the domain.
+# Between steps 2 and 5 the apex has two SPF records. Nothing sends as
+# marcusdunn.ca before Migadu is active, so that does no harm.
+# ---------------------------------------------------------------------------
+
+resource "cloudflare_dns_record" "migadu_mx" {
+  for_each = {
+    "aspmx1.migadu.com" = 10
+    "aspmx2.migadu.com" = 20
+  }
+
+  zone_id  = var.cloudflare_zone_id
+  name     = local.mail_domain
+  type     = "MX"
+  content  = each.key
+  priority = each.value
+  ttl      = local.cloudflare_auto_ttl
+  proxied  = false
+  comment  = local.mail_comment
+}
+
+resource "cloudflare_dns_record" "migadu_spf" {
+  zone_id = var.cloudflare_zone_id
+  name    = local.mail_domain
+  type    = "TXT"
+  content = "\"v=spf1 include:spf.migadu.com -all\""
+  ttl     = local.cloudflare_auto_ttl
+  proxied = false
+  comment = local.mail_comment
+}
+
+# Migadu's suggested starting policy. Move to p=reject once mail from Migadu
+# has passed cleanly for a few weeks.
+resource "cloudflare_dns_record" "migadu_dmarc" {
+  zone_id = var.cloudflare_zone_id
+  name    = "_dmarc.${local.mail_domain}"
+  type    = "TXT"
+  content = "\"v=DMARC1; p=quarantine;\""
+  ttl     = local.cloudflare_auto_ttl
+  proxied = false
+  comment = local.mail_comment
 }
