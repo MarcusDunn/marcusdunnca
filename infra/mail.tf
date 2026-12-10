@@ -77,6 +77,9 @@ resource "cloudflare_dns_record" "migadu_srv" {
   ttl     = local.cloudflare_auto_ttl
   proxied = false
   comment = local.mail_comment
+  # Cloudflare copies data.priority up to the record's own priority. Without
+  # this line every plan shows a change from 0 to null.
+  priority = 0
 
   data = {
     priority = 0
