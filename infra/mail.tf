@@ -11,7 +11,7 @@
 # autoconfiguration. The MX and SPF records at the end make the switch.
 #
 # DMARC is not here: the zone already has a _dmarc record at p=quarantine,
-# made by hand, and a second one would make both invalid.
+# made outside OpenTofu, and a second one would make both invalid.
 #
 # The values are from the domain's DNS Setup Instructions in the Migadu admin
 # panel. Migadu rotates among the three DKIM keys itself, so all three stay.
