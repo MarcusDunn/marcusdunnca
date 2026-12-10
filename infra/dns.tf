@@ -3,7 +3,7 @@
 #
 # marcusdunn.ca is registered at Cloudflare, and Cloudflare is its DNS host.
 # There is no Route53 zone. This file manages only the records below. Other
-# records in the zone (mail, and the records for other sites) stay manual.
+# records in the zone stay manual, except Migadu mail records (infra/mail.tf).
 #
 # The provider reads CLOUDFLARE_API_TOKEN from the environment. Cloudflare does
 # not accept GitHub OIDC, so the tokens are in SSM, behind the AWS roles that
