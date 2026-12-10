@@ -86,9 +86,11 @@ resource "aws_route53_record" "homelab_public" {
   # "observability" (homelab, k8s/apps/obs-mcp; their Gateway lets in only
   # dialai's office and Anthropic's servers) and the passkey login of the
   # realm "home" that it goes on to (homelab, route "home-public": the
-  # office only, the client obs-mcp-broker only), and Vaultwarden (homelab,
-  # k8s/apps/vaultwarden; its admin page is not on the public Gateway).
-  for_each = toset(["photos", "wagers", "auth-friends", "profiles", "santa", "mcp", "auth-obs", "auth-home", "vault"])
+  # office only, the clients obs-mcp-broker and mail-mcp-broker only),
+  # Vaultwarden (homelab, k8s/apps/vaultwarden; its admin page is not on the
+  # public Gateway), and migadu-mcp with the login of its realm "mail"
+  # (homelab, k8s/apps/migadu-mcp; the same addresses as obs-mcp).
+  for_each = toset(["photos", "wagers", "auth-friends", "profiles", "santa", "mcp", "auth-obs", "auth-home", "vault", "mail-mcp", "auth-mail"])
 
   zone_id = aws_route53_zone.homelab.zone_id
   name    = "${each.key}.${local.homelab_zone}"
