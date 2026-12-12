@@ -91,8 +91,11 @@ resource "aws_route53_record" "homelab_public" {
   # public Gateway), and migadu-mcp with the login of its realm "mail"
   # (homelab, k8s/apps/migadu-mcp; the same addresses as obs-mcp), and the
   # read of the bank exports by the-books' import workflow (homelab,
-  # k8s/apps/bank-export/books.yaml; a GitHub token of that workflow only).
-  for_each = toset(["photos", "wagers", "auth-friends", "profiles", "santa", "mcp", "auth-obs", "auth-home", "vault", "mail-mcp", "auth-mail", "bank-exports"])
+  # k8s/apps/bank-export/books.yaml; a GitHub token of that workflow only),
+  # and texts-mcp with the login of its realm "texts" (homelab,
+  # k8s/apps/texts; the same addresses as obs-mcp; the texts app's pages
+  # have no public name).
+  for_each = toset(["photos", "wagers", "auth-friends", "profiles", "santa", "mcp", "auth-obs", "auth-home", "vault", "mail-mcp", "auth-mail", "bank-exports", "texts-mcp", "auth-texts"])
 
   zone_id = aws_route53_zone.homelab.zone_id
   name    = "${each.key}.${local.homelab_zone}"
