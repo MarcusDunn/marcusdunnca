@@ -94,8 +94,10 @@ resource "aws_route53_record" "homelab_public" {
   # k8s/apps/bank-export/books.yaml; a GitHub token of that workflow only),
   # and texts-mcp with the login of its realm "texts" (homelab,
   # k8s/apps/texts; the same addresses as obs-mcp; the texts app's pages
-  # have no public name).
-  for_each = toset(["photos", "wagers", "auth-friends", "profiles", "santa", "mcp", "auth-obs", "auth-home", "vault", "mail-mcp", "auth-mail", "bank-exports", "texts-mcp", "auth-texts"])
+  # have no public name), and ledger-mcp with the token endpoint of its
+  # realm "ledger" (homelab, k8s/apps/ledger; Anthropic's servers only; its
+  # login is on the VPN).
+  for_each = toset(["photos", "wagers", "auth-friends", "profiles", "santa", "mcp", "auth-obs", "auth-home", "vault", "mail-mcp", "auth-mail", "bank-exports", "texts-mcp", "auth-texts", "ledger-mcp", "auth-ledger"])
 
   zone_id = aws_route53_zone.homelab.zone_id
   name    = "${each.key}.${local.homelab_zone}"
