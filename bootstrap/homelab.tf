@@ -86,7 +86,8 @@ resource "aws_route53_record" "homelab_public" {
   # "observability" (homelab, k8s/apps/obs-mcp; their Gateway lets in only
   # dialai's office and Anthropic's servers) and the passkey login of the
   # realm "home" that it goes on to (homelab, route "home-public": the
-  # office only, the clients obs-mcp-broker and mail-mcp-broker only),
+  # office only, the clients obs-mcp-broker, mail-mcp-broker and
+  # git-mcp-broker only),
   # Vaultwarden (homelab, k8s/apps/vaultwarden; its admin page is not on the
   # public Gateway), and migadu-mcp with the login of its realm "mail"
   # (homelab, k8s/apps/migadu-mcp; the same addresses as obs-mcp), and the
@@ -98,8 +99,10 @@ resource "aws_route53_record" "homelab_public" {
   # realm "ledger" (homelab, k8s/apps/ledger; Anthropic's servers only; its
   # login is on the VPN), and the ledger's receipts upload page (homelab,
   # k8s/apps/ledger/upload.yaml; behind the realm's passkey login, whose
-  # page is public for that one client).
-  for_each = toset(["photos", "wagers", "auth-friends", "profiles", "santa", "mcp", "auth-obs", "auth-home", "vault", "mail-mcp", "auth-mail", "bank-exports", "texts-mcp", "auth-texts", "ledger-mcp", "auth-ledger", "receipts"])
+  # page is public for that one client), and forgejo-mcp with the login of
+  # its realm "git" (homelab, k8s/apps/forgejo-mcp; the same addresses as
+  # obs-mcp; Forgejo itself has no public name).
+  for_each = toset(["photos", "wagers", "auth-friends", "profiles", "santa", "mcp", "auth-obs", "auth-home", "vault", "mail-mcp", "auth-mail", "bank-exports", "texts-mcp", "auth-texts", "ledger-mcp", "auth-ledger", "receipts", "git-mcp", "auth-git"])
 
   zone_id = aws_route53_zone.homelab.zone_id
   name    = "${each.key}.${local.homelab_zone}"
