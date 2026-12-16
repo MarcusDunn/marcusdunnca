@@ -13,6 +13,21 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 REPO_ROOT="$PWD"
+
+# --------------------------------------------------------------------------
+# Refuse to run from a checkout that is missing commits on origin/main. An old
+# checkout plans to delete whatever was added since (this once nearly removed
+# live DNS records), so the code applied must contain everything on main.
+# --------------------------------------------------------------------------
+echo "==> Checking this checkout is up to date with origin/main"
+if ! git fetch --quiet origin main; then
+  echo "Could not fetch origin/main; refusing to apply from a checkout that may be stale." >&2
+  exit 1
+fi
+if ! git merge-base --is-ancestor origin/main HEAD; then
+  echo "This checkout is missing commits from origin/main. Run 'git switch main && git pull', then try again." >&2
+  exit 1
+fi
 BOOTSTRAP_DIR="$REPO_ROOT/bootstrap"
 INFRA_DIR="$REPO_ROOT/infra"
 
@@ -80,6 +95,34 @@ EOF
   echo "    Wrote ${dir#"$REPO_ROOT"/}/backend.hcl"
 }
 
+# Plan to a file, refuse any plan that deletes or replaces a DNS record, then
+# apply exactly that plan after the usual confirmation prompt.
+plan_and_apply() {
+  local plan
+  plan="$(mktemp "${TMPDIR:-/tmp}/bootstrap-plan.XXXXXX")"
+  tofu plan -input=false -out="$plan"
+  local doomed
+  doomed="$(tofu show -json "$plan" | jq -r '
+    .resource_changes[]?
+    | select(.type == "aws_route53_record")
+    | select(.change.actions | index("delete"))
+    | .address')"
+  if [ -n "$doomed" ]; then
+    rm -f "$plan"
+    echo >&2
+    echo "Refusing to apply: this plan deletes or replaces DNS records:" >&2
+    echo "$doomed" | sed 's/^/    /' >&2
+    echo "If that is really intended, remove them by hand with 'tofu apply' in bootstrap/." >&2
+    exit 1
+  fi
+  read -r -p "Apply this plan? [y/N] " answer
+  case "$answer" in
+    [yY]*) tofu apply -input=false "$plan" ;;
+    *) echo "Not applied."; rm -f "$plan"; exit 1 ;;
+  esac
+  rm -f "$plan"
+}
+
 cd "$BOOTSTRAP_DIR"
 
 if [ -f backend.hcl ] && aws s3api head-bucket --bucket "$STATE_BUCKET" >/dev/null 2>&1; then
@@ -93,7 +136,7 @@ if [ -f backend.hcl ] && aws s3api head-bucket --bucket "$STATE_BUCKET" >/dev/nu
   # holding AdministratorAccess, and init/plan execute provider binaries before
   # the apply prompt is ever shown.
   tofu init -input=false -reconfigure -lockfile=readonly -backend-config=backend.hcl
-  tofu apply -input=false
+  plan_and_apply
 else
   # --------------------------------------------------------------------------
   # First run: the bucket that will hold this state does not exist yet, so the
